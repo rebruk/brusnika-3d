@@ -118,6 +118,7 @@ let toastUntil = 0;
 let rig: RenderRig;
 let walkState: WalkState;
 let exterior: THREE.Group;
+const walkwayRoot = new THREE.Group();
 const practicals: THREE.PointLight[] = [];
 const spots: THREE.Mesh[] = [];
 const splashMeshes: THREE.Mesh[] = [];
@@ -171,6 +172,9 @@ async function init(): Promise<void> {
   furnitureRoot.name = "furniture";
   scene.add(furnitureRoot);
   rebuildFurniture();
+  walkwayRoot.name = "walkways";
+  scene.add(walkwayRoot);
+  rebuildWalkways();
 
   exterior = buildExterior(mats);
   scene.add(exterior);
@@ -454,6 +458,7 @@ function applyLevelFilter(): void {
     if (!item) return;
     child.visible = item.level === "level1" ? show1 : show2;
   });
+  walkwayRoot.visible = mode === "plan" && planLevel === "level1";
 }
 
 function applyCutaway(): void {
@@ -919,6 +924,51 @@ function updateLabels(): void {
   dim.style.left = "50%";
   dim.style.top = "92%";
   labelsEl.appendChild(dim);
+  if (planLevel === "level1") {
+    const marks = [
+      { text: "Шкаф в прихожей", x: 3160, y: 4920 },
+      { text: "Полки на кухне", x: 420, y: 560 },
+      { text: "Холодильник", x: 700, y: 1190 },
+      { text: "Телевизор", x: 3920, y: 900 },
+      { text: "Диван", x: 6120, y: 1400 },
+      { text: "Окно", x: 5380, y: 120 },
+      { text: "Низ лестницы", x: 6240, y: 3840 },
+      { text: "Проход 900 мм", x: 5000, y: 2940 },
+    ];
+    for (const mark of marks) {
+      const v = planToWorld(mark.x, mark.y, 40).project(cam);
+      const el = document.createElement("div");
+      el.className = "room-label";
+      el.textContent = mark.text;
+      el.style.left = `${((v.x + 1) / 2) * rect.width}px`;
+      el.style.top = `${((-v.y + 1) / 2) * rect.height}px`;
+      labelsEl.appendChild(el);
+    }
+  }
+}
+
+function rebuildWalkways(): void {
+  walkwayRoot.clear();
+  const mat = new THREE.MeshBasicMaterial({
+    color: "#3d8f62",
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+  });
+  for (const path of layout.walkways ?? []) {
+    if (path.level !== "level1") continue;
+    const mesh = addPlanBox(walkwayRoot, path.box.x0, path.box.y0, path.box.x1, path.box.y1, 12, 28, mat, {
+      kind: "walkway",
+      id: path.id,
+      name: path.note,
+      source: "Проход от входа к нижней ступени лестницы, ширина не меньше 900 мм",
+      estimated: true,
+      size: `${Math.round(path.box.x1 - path.box.x0)} × ${Math.round(path.box.y1 - path.box.y0)} мм`,
+      level: path.level,
+    });
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+  }
 }
 
 function resize(): void {

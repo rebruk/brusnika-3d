@@ -188,6 +188,13 @@ export interface LayoutFile {
   finishes: Record<string, FinishDef>;
   roomNames: Record<string, string>;
   furniture: FurnitureItem[];
+  walkways?: Array<{
+    id: string;
+    level: LevelId;
+    note: string;
+    widthAxis: "x" | "y";
+    box: { x0: number; y0: number; x1: number; y1: number };
+  }>;
   catalogue: Array<{ type: string; name: string; w: number; d: number; h: number; color: string }>;
   notes: string[];
   extraWalls: Array<WallDef & { level: LevelId }>;
@@ -259,7 +266,7 @@ export interface VariantState {
 }
 
 export interface BuildMeta {
-  kind: "wall" | "floor" | "ceiling" | "opening" | "stair" | "furniture" | "room";
+  kind: "wall" | "floor" | "ceiling" | "opening" | "stair" | "furniture" | "room" | "walkway";
   id: string;
   name: string;
   source: string;

@@ -121,13 +121,16 @@ const walkPaths = [
     box: { x0: 2920, y0: 3380, x1: 3720, y1: 4260 },
     note: "проход к двери/проёму 8.8.4.9",
   },
-  {
-    id: "path-l1-hall",
-    level: "level1",
-    box: { x0: 2280, y0: 3580, x1: 2920, y1: 5280 },
-    note: "проход прихожей 8.8.4.1 от входа к комнатам",
-  },
+  ...(layout.walkways ?? []),
 ];
+
+for (const path of layout.walkways ?? []) {
+  const width = path.widthAxis === "x" ? path.box.x1 - path.box.x0 : path.box.y1 - path.box.y0;
+  if (width < CLEAR_MM - 1) {
+    console.error(`Проход ${path.id} уже 900 мм: ${Math.round(width)} мм`);
+    process.exit(1);
+  }
+}
 
 const furniture = [
   ...(geometry.furniture ?? []).map((item) => ({

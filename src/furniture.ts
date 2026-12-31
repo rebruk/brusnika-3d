@@ -302,6 +302,12 @@ export function createFurnitureMesh(item: FurnitureItem, mats: Mats, heightMm = 
       box(g, Math.min(1.18, w * 0.8), 0.62, 0.01, 0, h + 0.4, -d * 0.15 + 0.022, tint("#1a242c", 0.15, 0.1), 0.002);
       break;
     }
+    case "tv": {
+      box(g, w, h, Math.max(d, 0.04), 0, h / 2, 0, tint("#111111", 0.25, 0.2), 0.006);
+      box(g, w - 0.04, h - 0.04, 0.012, 0, h / 2, d / 2 + 0.004, tint("#1a242c", 0.15, 0.1), 0.002);
+      box(g, 0.18, 0.04, 0.03, 0, 0.04, -d / 2, tint("#2a2a2a", 0.4), 0.004);
+      break;
+    }
     case "shelf": {
       box(g, 0.03, h, d, -w / 2 + 0.015, h / 2, 0, oak, 0.004);
       box(g, 0.03, h, d, w / 2 - 0.015, h / 2, 0, oak, 0.004);
