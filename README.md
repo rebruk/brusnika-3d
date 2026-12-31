@@ -33,3 +33,11 @@ npm run dev
 ```
 
 Сборка: `npm run build`. Перед сборкой `npm run check:clearance` проверяет, что мебель обоих уровней не пересекает дверной проём, зону 900 мм, зону открывания двери и проходы.
+
+## Cloudflare Pages
+
+- Build command: `npm run build`
+- Output directory: `dist`
+- Environment variables (secrets): `BASIC_AUTH_USER`, `BASIC_AUTH_PASS`
+
+Pages Functions в `functions/_middleware.js` требуют Basic Auth. Если переменные не заданы, сайт отвечает 503. Не коммитьте реальные логин и пароль.
