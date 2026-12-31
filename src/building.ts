@@ -13,8 +13,9 @@ import type {
 } from "./types";
 import type { Mats } from "./materials";
 import { materialByFinish } from "./materials";
-import { addPlanBox, boundsOf, MM, planToWorld, polygonCentroid, polygonMesh } from "./geom";
+import { addPlanBox, boundsOf, MM, polygonCentroid, polygonMesh } from "./geom";
 import { openingHeightMm, roomLabel, windowSill } from "./data";
+import { buildDoorLeaf, type DoorLeaf } from "./doors";
 
 export interface BuiltLevel {
   id: LevelId;
@@ -22,6 +23,7 @@ export interface BuiltLevel {
   colliders: Collider[];
   baseMm: number;
   labels: Array<{ text: string; x: number; y: number; z: number }>;
+  doors: DoorLeaf[];
 }
 
 export function resolveOpenings(level: LevelDef, layout: LayoutFile): OpeningDef[] {
@@ -57,6 +59,7 @@ export function buildLevel(
   const group = new THREE.Group();
   group.name = level.id;
   const colliders: Collider[] = [];
+  const doors: DoorLeaf[] = [];
   const labels: BuiltLevel["labels"] = [];
   const openings = resolveOpenings(level, layout);
   const wallH = level.id === "level1" ? layout.defaults.wallHeightLevel1Mm : layout.defaults.wallHeightLevel2Mm;
@@ -141,12 +144,12 @@ export function buildLevel(
   const wallIds = new Set(level.walls.map((wall) => wall.id));
   for (const wall of level.walls) {
     const wallOpenings = openings.filter((o) => o.wall === wall.id);
-    buildWall(group, wall, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders);
+    buildWall(group, wall, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders, doors);
   }
   for (const extra of layout.extraWalls ?? []) {
     if (extra.level !== level.id || wallIds.has(extra.id)) continue;
     const wallOpenings = openings.filter((o) => o.wall === extra.id);
-    buildWall(group, extra, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders);
+    buildWall(group, extra, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders, doors);
   }
 
   if (isTop) {
@@ -163,7 +166,7 @@ export function buildLevel(
     }
   }
 
-  return { id: level.id, group, colliders, baseMm, labels };
+  return { id: level.id, group, colliders, baseMm, labels, doors };
 }
 
 function slabMeta(level: LevelId): BuildMeta {
@@ -288,6 +291,7 @@ function buildWall(
   layout: LayoutFile,
   level: LevelId,
   colliders: Collider[],
+  doors: DoorLeaf[],
 ): void {
   const alongX = wall.w >= wall.h;
   const start = alongX ? wall.x : wall.y;
@@ -343,6 +347,10 @@ function buildWall(
     const head = Math.min(wallH, sill + height);
     if (head < wallH) emitSolid(a, b, head, wallH, false);
     addOpeningFill(group, wall, alongX, a, b, baseMm, sill, head, op, mats, layout, level);
+    if (op.type === "door") {
+      const leaf = buildDoorLeaf(group, wall, op, baseMm, mats, layout, level);
+      if (leaf) doors.push(leaf);
+    }
     cursor = Math.max(cursor, b);
   }
   emitSolid(cursor, end, 0, wallH, true);
@@ -394,54 +402,20 @@ function addOpeningFill(
     return;
   }
 
-  if (op.type === "passage" || op.type === "open-passage" || op.type === "recess") return;
-
-  const leafT = 40;
-  if (alongX) {
-    addPlanBox(group, a + 30, wall.y + 10, b - 30, wall.y + 10 + leafT, baseMm, baseMm + head, mats.door, meta);
-    addDoorHandle(group, b - 110, wall.y + leafT + 18, baseMm + 1050, true, mats, meta);
-  } else {
-    addPlanBox(group, wall.x + 10, a + 30, wall.x + 10 + leafT, b - 30, baseMm, baseMm + head, mats.door, meta);
-    addDoorHandle(group, wall.x + leafT + 18, b - 110, baseMm + 1050, false, mats, meta);
-  }
-}
-
-function addDoorHandle(
-  group: THREE.Group,
-  xMm: number,
-  yMm: number,
-  zMm: number,
-  alongX: boolean,
-  mats: Mats,
-  meta: BuildMeta,
-): void {
-  const handleMeta: BuildMeta = {
-    ...meta,
-    id: `${meta.id}-handle`,
-    name: "Ручка Vantage V34SG SL",
-    source: "Фото handles_vantage.jpg: Vantage V34SG SL, сатинированное золото, круглая розетка и прямой рычаг.",
-    estimated: true,
-    size: "розетка ≈ 54 мм, рычаг ≈ 120 мм",
-  };
-  const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.008, 24), mats.gold);
-  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.118, 12), mats.gold);
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.009, 12, 10), mats.gold);
-  if (alongX) lever.rotation.z = Math.PI / 2;
-  else lever.rotation.x = Math.PI / 2;
-  if (alongX) {
-    rose.rotation.x = Math.PI / 2;
-    lever.position.copy(planToWorld(xMm - 58, yMm + 16, zMm));
-    tip.position.copy(planToWorld(xMm - 116, yMm + 16, zMm));
-  } else {
-    rose.rotation.z = Math.PI / 2;
-    lever.position.copy(planToWorld(xMm + 16, yMm - 58, zMm));
-    tip.position.copy(planToWorld(xMm + 16, yMm - 116, zMm));
-  }
-  rose.position.copy(planToWorld(xMm, yMm, zMm));
-  for (const mesh of [rose, lever, tip]) {
-    mesh.castShadow = true;
-    mesh.userData.meta = handleMeta;
-    group.add(mesh);
+  if (op.type === "passage" || op.type === "open-passage" || op.type === "recess" || op.type === "door") {
+    if (op.type === "door") {
+      const frame = 28;
+      if (alongX) {
+        addPlanBox(group, a, wall.y, a + frame, wall.y + wall.h, baseMm, baseMm + head, mats.frame, meta);
+        addPlanBox(group, b - frame, wall.y, b, wall.y + wall.h, baseMm, baseMm + head, mats.frame, meta);
+        addPlanBox(group, a, wall.y, b, wall.y + wall.h, baseMm + head, baseMm + head + frame, mats.frame, meta);
+      } else {
+        addPlanBox(group, wall.x, a, wall.x + wall.w, a + frame, baseMm, baseMm + head, mats.frame, meta);
+        addPlanBox(group, wall.x, b - frame, wall.x + wall.w, b, baseMm, baseMm + head, mats.frame, meta);
+        addPlanBox(group, wall.x, a, wall.x + wall.w, b, baseMm + head, baseMm + head + frame, mats.frame, meta);
+      }
+    }
+    return;
   }
 }
 

@@ -336,8 +336,8 @@ export function buildWardrobeSoffit(
     const panel = addPlanBox(group, x0, y0, x1, y1, step.underside - 16, step.underside, mats.ceilingMatte, {
       kind: "ceiling",
       id: `soffit-${step.top}`,
-      name: "Потолок гардеробной: низ лестницы",
-      source: "Потолок гардеробной повторяет низ построенной лестницы. Оценка.",
+      name: "Потолок кладовки: низ лестницы",
+      source: "Потолок кладовки повторяет низ построенной лестницы. Оценка.",
       estimated: true,
       size: `низ ${Math.round(step.underside)} мм`,
       level: "level1",
@@ -349,7 +349,7 @@ export function buildWardrobeSoffit(
     const flat = addPlanBox(group, box.x0, box.y0, box.x1, coverY0, roomH - 16, roomH, mats.ceilingMatte, {
       kind: "ceiling",
       id: "ceil-wardrobe-flat",
-      name: "Потолок гардеробной",
+      name: "Потолок кладовки",
       source: room.source,
       estimated: room.estimated,
       size: `h=${roomH} мм`,

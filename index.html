@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Квартира 8.4.4 — конфигуратор</title>
+    <title>Квартира 8.4.4 — прогулка</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -14,9 +14,9 @@
           <span>ЖК Брусника · Павел · 8 и 9 этаж</span>
         </div>
         <div class="modes" id="mode-buttons">
-          <button data-mode="plan" class="active">План</button>
+          <button data-mode="walk" class="active">Прогулка</button>
+          <button data-mode="plan">План</button>
           <button data-mode="orbit">Обзор</button>
-          <button data-mode="walk">Прогулка</button>
         </div>
         <div class="levels" id="level-buttons">
           <button data-level="1">1 уровень</button>
@@ -56,8 +56,13 @@
         <canvas id="scene"></canvas>
         <div id="labels" class="labels"></div>
         <div id="measure-label" class="measure-label hidden"></div>
-        <div id="walk-hint" class="walk-hint hidden">WASD — идти, мышь — смотреть, Shift — быстрее, Esc — выйти. Лестница соединяет уровни.</div>
+        <div id="walk-hint" class="walk-hint hidden">WASD или стрелки — идти, мышь — смотреть, Shift — бег, E — дверь, M — план, Esc — пауза.</div>
         <div id="status" class="status">Загрузка geometry.json…</div>
+        <div id="room-toast" class="room-toast hidden"></div>
+        <div id="door-hint" class="door-hint hidden">E — открыть дверь</div>
+        <canvas id="minimap" class="minimap hidden" width="220" height="190"></canvas>
+        <div id="tour-list" class="tour-list hidden"></div>
+        <div id="crosshair" class="crosshair hidden"></div>
       </main>
 
       <aside class="panel right">
@@ -76,8 +81,35 @@
         </label>
         <label class="check-row"><input id="snap-grid" type="checkbox" checked /> Привязка к сетке 50 мм</label>
         <label class="check-row"><input id="snap-wall" type="checkbox" checked /> Привязка к стенам</label>
-        <p class="hint">В плане и обзоре: перетащите предмет по полу. R — поворот, Delete — удалить, Ctrl+D — копия.</p>
+        <p class="hint">В плане и обзоре: перетащите предмет по полу. R — поворот, Delete — удалить, Ctrl+D — копия. Значок «оценка» остаётся в редакторе.</p>
       </aside>
+    </div>
+
+    <div id="start-screen" class="overlay">
+      <div class="card">
+        <p class="eyebrow">ЖК Брусника · квартира 8.4.4</p>
+        <h1>Прогулка по квартире</h1>
+        <p>Два уровня, кухня, спальни и лестница. Идите с клавиатуры, как в игре.</p>
+        <button id="start-walk" class="primary big">Начать прогулку</button>
+        <div class="secondary">
+          <button id="open-plan">План</button>
+          <button id="open-orbit">Обзор</button>
+        </div>
+        <p class="keys">WASD или стрелки · мышь · Shift бег · E дверь · M план · 1–9 комнаты</p>
+      </div>
+    </div>
+
+    <div id="pause-screen" class="overlay hidden">
+      <div class="card">
+        <h1>Пауза</h1>
+        <button id="resume-walk" class="primary big">Продолжить</button>
+        <div class="secondary">
+          <button id="pause-plan">План</button>
+          <button id="pause-orbit">Обзор</button>
+          <button id="toggle-evening">Вечер</button>
+          <button id="toggle-quality">Качество: высокое</button>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

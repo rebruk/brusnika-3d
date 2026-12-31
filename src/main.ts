@@ -1,11 +1,24 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls.js";
 import { buildLevel, geometryNotes } from "./building";
+import { buildExterior, buildLevelDetails, setEveningLights } from "./details";
+import { nearestDoor, updateDoors, type DoorLeaf } from "./doors";
 import { createFurnitureMesh, placeFurniture } from "./furniture";
-import { addPlanBox, MM, planToWorld, pointInPolygon } from "./geom";
+import { addPlanBox, MM, planToWorld } from "./geom";
 import { loadMaterials, type Mats } from "./materials";
-import { buildStair, buildWardrobeSoffit, soffitHeight, stairHeight, type StairBuild } from "./stair";
+import { drawMinimap } from "./minimap";
+import { applyDaylight, createRenderRig, type Quality, type RenderRig } from "./render";
+import { buildStair, buildWardrobeSoffit, soffitHeight, type StairBuild } from "./stair";
+import {
+  applyLook,
+  createWalkState,
+  interactDoor,
+  isMoveCode,
+  roomAt,
+  stepWalk,
+  syncCamera,
+  type WalkState,
+} from "./walk";
 import type {
   BuildMeta,
   Collider,
@@ -26,45 +39,53 @@ const statusEl = document.querySelector<HTMLDivElement>("#status")!;
 const inspectorEl = document.querySelector<HTMLDivElement>("#inspector")!;
 const measureLabel = document.querySelector<HTMLDivElement>("#measure-label")!;
 const walkHint = document.querySelector<HTMLDivElement>("#walk-hint")!;
+const appEl = document.querySelector<HTMLDivElement>("#app")!;
+const startScreen = document.querySelector<HTMLDivElement>("#start-screen")!;
+const pauseScreen = document.querySelector<HTMLDivElement>("#pause-screen")!;
+const roomToast = document.querySelector<HTMLDivElement>("#room-toast")!;
+const doorHint = document.querySelector<HTMLDivElement>("#door-hint")!;
+const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!;
+const tourList = document.querySelector<HTMLDivElement>("#tour-list")!;
+const crosshair = document.querySelector<HTMLDivElement>("#crosshair")!;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.78;
 renderer.localClippingEnabled = true;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color("#d9e2ea");
-scene.fog = new THREE.Fog("#d9e2ea", 18, 42);
+scene.background = new THREE.Color("#c9d7e4");
+scene.fog = new THREE.Fog("#c9d7e4", 22, 55);
 
-const hemi = new THREE.HemisphereLight("#f4f7fb", "#b7aa98", 0.85);
+const hemi = new THREE.HemisphereLight("#f4f7fb", "#b7aa98", 0.55);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight("#fff4e4", 1.35);
-sun.position.set(5.5, 11, 9);
-sun.target.position.set(3.5, 1.2, -2.9);
+const sun = new THREE.DirectionalLight("#fff1dc", 0.95);
+sun.position.set(3.2, 9.5, 8.5);
+sun.target.position.set(3.4, 1.4, -2.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.04;
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.035;
 sun.shadow.camera.near = 0.5;
-sun.shadow.camera.far = 36;
-sun.shadow.camera.left = -14;
-sun.shadow.camera.right = 14;
-sun.shadow.camera.top = 14;
-sun.shadow.camera.bottom = -14;
+sun.shadow.camera.far = 32;
+sun.shadow.camera.left = -10;
+sun.shadow.camera.right = 10;
+sun.shadow.camera.top = 10;
+sun.shadow.camera.bottom = -10;
 scene.add(sun);
 scene.add(sun.target);
-scene.add(new THREE.AmbientLight("#ffffff", 0.42));
+const ambient = new THREE.AmbientLight("#ffffff", 0.16);
+scene.add(ambient);
 
-const persp = new THREE.PerspectiveCamera(55, 1, 0.05, 80);
+const persp = new THREE.PerspectiveCamera(68, 1, 0.05, 90);
 const ortho = new THREE.OrthographicCamera(-6, 6, 6, -6, 0.1, 40);
 const orbit = new OrbitControls(persp, canvas);
 orbit.enableDamping = true;
 orbit.target.set(3.4, 1.2, -2.8);
-const walk = new PointerLockControls(persp, canvas);
 
 let mats: Mats;
 let geometry: GeometryFile;
@@ -74,7 +95,8 @@ let furniture: FurnitureItem[] = [];
 let furnitureRoot = new THREE.Group();
 let colors: Record<string, string> = {};
 let colliders: Collider[] = [];
-let mode: Mode = "plan";
+let doors: DoorLeaf[] = [];
+let mode: Mode = "walk";
 let levelFilter: LevelFilter = "both";
 let cutaway = false;
 let measuring = false;
@@ -85,13 +107,28 @@ let selectedFurniture: FurnitureItem | null = null;
 let dragging = false;
 let planLevel: LevelId = "level1";
 let lilacSplash = false;
+let evening = false;
+let quality: Quality = "high";
+let showMap = false;
+let started = false;
+let lockedOnce = false;
+const captureMode = new URLSearchParams(location.search).has("capture");
+let lastRoom = "";
+let toastUntil = 0;
+let rig: RenderRig;
+let walkState: WalkState;
+let exterior: THREE.Group;
+const practicals: THREE.PointLight[] = [];
+const spots: THREE.Mesh[] = [];
 const splashMeshes: THREE.Mesh[] = [];
 const keys = new Set<string>();
+const codes = new Set<string>();
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.6);
 const levelGroups = new Map<LevelId, THREE.Group>();
 const labelData: Array<{ text: string; x: number; y: number; z: number; level: LevelId }> = [];
+let lastTime = performance.now();
 
 init().catch((err) => {
   statusEl.textContent = "Ошибка загрузки: " + String(err);
@@ -107,6 +144,7 @@ async function init(): Promise<void> {
   layout = l;
   mats = loadMaterials();
   furniture = seedFurniture(layout, geometry, null);
+  walkState = createWalkState(layout);
 
   const stack = layout.levelStackMm;
   for (const level of geometry.levels) {
@@ -115,23 +153,17 @@ async function init(): Promise<void> {
     scene.add(built.group);
     levelGroups.set(level.id, built.group);
     colliders.push(...built.colliders);
+    doors.push(...built.doors);
     for (const lab of built.labels) labelData.push({ ...lab, level: level.id });
+    const details = buildLevelDetails(level, layout, mats, base);
+    built.group.add(details.group);
+    practicals.push(...details.practicals);
+    spots.push(...details.spots);
   }
 
   stair = buildStair(geometry, layout, mats);
   scene.add(stair.group);
   addKitchenBacksplash();
-  const shaft = geometry.stair.footprint?.lowerAndTurn;
-  if (shaft) {
-    const xs = shaft.map((p) => p[0]);
-    const ys = shaft.map((p) => p[1]);
-    const lamp = new THREE.PointLight("#fff1dc", 2.2, 8, 1.6);
-    lamp.position.set(((Math.min(...xs) + Math.max(...xs)) / 2) * MM, 2.4, -((Math.min(...ys) + Math.max(...ys)) / 2) * MM);
-    scene.add(lamp);
-    const upperLamp = new THREE.PointLight("#fff1dc", 1.8, 8, 1.6);
-    upperLamp.position.set(5.1, 4.4, -4.9);
-    scene.add(upperLamp);
-  }
   const soffit = buildWardrobeSoffit(geometry, layout, stair.steps, mats);
   levelGroups.get("level1")?.add(soffit);
   furniture = seedFurniture(layout, geometry, stair.steps);
@@ -140,16 +172,22 @@ async function init(): Promise<void> {
   scene.add(furnitureRoot);
   rebuildFurniture();
 
+  exterior = buildExterior(mats);
+  scene.add(exterior);
+
+  rig = createRenderRig(renderer, scene, persp);
   fillCatalogue();
   fillNotes();
+  fillTour();
   refreshVariantList();
   bindUi();
-  setMode(mode);
+  setMode("walk", false);
   applyHash();
   window.addEventListener("hashchange", () => applyHash());
   statusEl.textContent = "Геометрия загружена из geometry.json";
   window.setTimeout(() => statusEl.classList.add("hidden"), 2200);
   resize();
+  exposeTourApi();
   renderer.setAnimationLoop(tick);
 }
 
@@ -170,7 +208,7 @@ function rebuildFurniture(): void {
       kind: "furniture",
       id: item.id,
       name: item.name,
-      source: item.kitchen ? "Модули кухни по PDF и layout.json" : "Расстановка по спецификации, положение оценка",
+      source: item.source ?? (item.kitchen ? "Модули кухни по PDF и layout.json" : "Расстановка по спецификации, положение оценка"),
       estimated: Boolean(item.estimated) || !item.kitchen,
       size: `${fitted.w} × ${fitted.d} × ${fitted.h} мм`,
       level: item.level,
@@ -178,9 +216,18 @@ function rebuildFurniture(): void {
     group.traverse((obj) => {
       obj.userData.furnitureId = item.id;
       if (!obj.userData.meta) obj.userData.meta = group.userData.meta;
+      if (obj.name === "practical" && (obj as THREE.PointLight).isLight) {
+        (obj as THREE.PointLight).intensity = evening ? 0.9 : 0.08;
+      }
     });
     furnitureRoot.add(group);
   }
+  setEveningLights(practicals, spots, evening);
+  furnitureRoot.traverse((obj) => {
+    if (obj.name !== "underlight") return;
+    const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    mat.emissiveIntensity = evening ? 1.6 : 0.2;
+  });
 }
 
 function tintGroup(group: THREE.Object3D, color: string): void {
@@ -212,6 +259,16 @@ function fillNotes(): void {
   root.innerHTML = notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("");
 }
 
+function fillTour(): void {
+  tourList.innerHTML = "";
+  for (const spot of layout.tour ?? []) {
+    const btn = document.createElement("button");
+    btn.textContent = `${spot.key} · ${spot.name}`;
+    btn.addEventListener("click", () => teleport(spot.key));
+    tourList.appendChild(btn);
+  }
+}
+
 function addFurniture(entry: { type: string; name: string; w: number; d: number; h: number; color: string }): void {
   const level: LevelId = planLevel;
   const item: FurnitureItem = {
@@ -235,14 +292,25 @@ function addFurniture(entry: { type: string; name: string; w: number; d: number;
 
 function bindUi(): void {
   document.querySelectorAll<HTMLButtonElement>("#mode-buttons button").forEach((btn) => {
-    btn.addEventListener("click", () => setMode(btn.dataset.mode as Mode));
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.mode as Mode;
+      if (next === "walk") beginWalk();
+      else openEditor(next);
+    });
   });
+  document.querySelector("#start-walk")!.addEventListener("click", () => beginWalk());
+  document.querySelector("#resume-walk")!.addEventListener("click", () => beginWalk());
+  document.querySelector("#open-plan")!.addEventListener("click", () => openEditor("plan"));
+  document.querySelector("#open-orbit")!.addEventListener("click", () => openEditor("orbit"));
+  document.querySelector("#pause-plan")!.addEventListener("click", () => openEditor("plan"));
+  document.querySelector("#pause-orbit")!.addEventListener("click", () => openEditor("orbit"));
+  document.querySelector("#toggle-evening")!.addEventListener("click", () => setEvening(!evening));
+  document.querySelector("#toggle-quality")!.addEventListener("click", () => setQuality(quality === "high" ? "low" : "high"));
   document.querySelectorAll<HTMLButtonElement>("#level-buttons button[data-level]").forEach((btn) => {
     btn.addEventListener("click", () => {
       levelFilter = btn.dataset.level as LevelFilter;
       document.querySelectorAll("#level-buttons button[data-level]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      if (levelFilter === "1" || levelFilter === "both") planLevel = levelFilter === "both" ? planLevel : "level1";
       if (levelFilter === "1") planLevel = "level1";
       if (levelFilter === "2") planLevel = "level2";
       syncLevelButtons();
@@ -275,8 +343,7 @@ function bindUi(): void {
   document.querySelector("#dup-item")!.addEventListener("click", duplicateSelected);
   document.querySelector("#del-item")!.addEventListener("click", deleteSelected);
   document.querySelector("#color-picker")!.addEventListener("input", (e) => {
-    const color = (e.target as HTMLInputElement).value;
-    applyColor(color);
+    applyColor((e.target as HTMLInputElement).value);
   });
 
   canvas.addEventListener("pointerdown", onPointerDown);
@@ -286,32 +353,58 @@ function bindUi(): void {
     orbit.enabled = mode === "orbit";
   });
   window.addEventListener("keydown", onKey);
-  window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+  window.addEventListener("keyup", (e) => {
+    keys.delete(e.key.toLowerCase());
+    codes.delete(e.code);
+  });
   window.addEventListener("resize", resize);
-  walk.addEventListener("unlock", () => {
-    if (mode === "walk") setMode("orbit");
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement === canvas) lockedOnce = true;
+    if (mode === "walk" && started && lockedOnce && document.pointerLockElement !== canvas && !captureMode) {
+      pauseScreen.classList.remove("hidden");
+    }
   });
 }
 
-function setMode(next: Mode): void {
+function beginWalk(): void {
+  started = true;
+  startScreen.classList.add("hidden");
+  pauseScreen.classList.add("hidden");
+  setMode("walk", true);
+  if (!captureMode) canvas.requestPointerLock();
+}
+
+function openEditor(next: Mode): void {
+  startScreen.classList.add("hidden");
+  pauseScreen.classList.add("hidden");
+  if (document.pointerLockElement) document.exitPointerLock();
+  setMode(next, false);
+}
+
+function setMode(next: Mode, lock: boolean): void {
   mode = next;
-  persp.fov = 55;
+  persp.fov = next === "walk" ? 68 : 55;
   persp.updateProjectionMatrix();
   document.querySelectorAll("#mode-buttons button").forEach((b) => {
     b.classList.toggle("active", (b as HTMLButtonElement).dataset.mode === next);
   });
-  walkHint.classList.toggle("hidden", next !== "walk");
+  const walking = next === "walk";
+  appEl.classList.toggle("walk-ui", walking);
+  walkHint.classList.toggle("hidden", !walking);
   labelsEl.classList.toggle("hidden", next !== "plan");
+  crosshair.classList.toggle("hidden", !walking);
+  tourList.classList.toggle("hidden", !walking);
+  minimap.classList.toggle("hidden", !walking || !showMap);
   orbit.enabled = next === "orbit";
-  if (next === "walk") {
-    const start = layout.walkStart ?? { x: 2500, y: 4300, level: "level1" as const };
-    const startBase = start.level === "level2" ? layout.levelStackMm : 0;
-    persp.position.set(start.x * MM, (startBase + layout.defaults.eyeHeightMm) * MM, -start.y * MM);
-    walk.lock();
-  } else if (walk.isLocked) {
-    walk.unlock();
+  if (walking) {
+    levelFilter = "both";
+    syncLevelButtons();
+    syncCamera(persp, walkState, layout.defaults.eyeHeightMm, false, false);
+    if (lock && !captureMode) canvas.requestPointerLock();
+  } else if (document.pointerLockElement) {
+    document.exitPointerLock();
   }
-  scene.fog = next === "plan" ? null : new THREE.Fog("#d9e2ea", 18, 42);
+  scene.fog = next === "plan" ? null : new THREE.Fog(evening ? "#1c2430" : "#c9d7e4", 22, 55);
   renderer.toneMapping = next === "plan" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   if (next === "plan") framePlan();
   if (next === "orbit") {
@@ -320,6 +413,7 @@ function setMode(next: Mode): void {
     orbit.update();
   }
   applyCutaway();
+  applyLevelFilter();
 }
 
 function framePlan(): void {
@@ -353,7 +447,7 @@ function applyLevelFilter(): void {
   const show2 = planOnly ? planLevel === "level2" : levelFilter !== "1";
   levelGroups.get("level1")!.visible = show1;
   levelGroups.get("level2")!.visible = show2;
-  stair.group.visible = levelFilter === "both" || levelFilter === "1" || levelFilter === "2";
+  stair.group.visible = true;
   furnitureRoot.children.forEach((child) => {
     const id = child.userData.furnitureId as string;
     const item = furniture.find((f) => f.id === id);
@@ -367,40 +461,25 @@ function applyCutaway(): void {
   clipPlane.constant = clipY * MM;
   renderer.clippingPlanes = cutaway && mode !== "walk" ? [clipPlane] : [];
   scene.traverse((obj) => {
-    if (obj.name === "ceiling") obj.visible = !cutaway && mode !== "plan";
+    if (obj.name === "ceiling") obj.visible = mode !== "plan" && !cutaway;
   });
-  if (mode === "plan") {
-    scene.traverse((obj) => {
-      if (obj.name === "ceiling") obj.visible = false;
-    });
-  }
 }
 
 function applyHash(): void {
   const hash = location.hash.replace("#", "");
+  if (!hash) return;
   if (hash === "plan2") {
     planLevel = "level2";
     levelFilter = "2";
     syncLevelButtons();
-    setMode("plan");
-  } else if (hash === "orbit") setMode("orbit");
-  else if (hash === "walk" || hash === "kitchen" || hash === "stair" || hash === "wc" || hash === "bath" || hash === "door") setMode("orbit");
-  if (hash === "kitchen" || hash === "stair" || hash === "bath" || hash === "door") {
-    levelFilter = "1";
-    syncLevelButtons();
-    applyLevelFilter();
-  }
-  if (hash === "kitchen") placeInKitchen();
-  if (hash === "stair") placeOnStair();
-  if (hash === "wc") placeInWc();
-  if (hash === "bath") placeInBath();
-  if (hash === "door") placeAtDoor();
-  if (hash === "plan") {
+    openEditor("plan");
+  } else if (hash === "orbit") openEditor("orbit");
+  else if (hash === "plan") {
     planLevel = "level1";
     levelFilter = "1";
     syncLevelButtons();
-    setMode("plan");
-  }
+    openEditor("plan");
+  } else if (hash === "walk") beginWalk();
 }
 
 function roomBox(code: string): { x0: number; y0: number; x1: number; y1: number } | null {
@@ -414,42 +493,6 @@ function roomBox(code: string): { x0: number; y0: number; x1: number; y1: number
   return null;
 }
 
-function placeInKitchen(): void {
-  persp.fov = 58;
-  persp.updateProjectionMatrix();
-  // East of the dining table, looking across the open side of the L.
-  placeEye(6.38, 2.18, 1.56, 4.10, 2.48, 1.18);
-}
-
-function placeInWc(): void {
-  levelFilter = "2";
-  syncLevelButtons();
-  applyLevelFilter();
-  persp.fov = 64;
-  persp.updateProjectionMatrix();
-  // North of the bath, looking at the tiled corner, basin and toilet.
-  placeEye(1.62, 4.36, 4.62, 0.88, 5.02, 4.28);
-}
-
-function placeInBath(): void {
-  levelFilter = "1";
-  syncLevelButtons();
-  applyLevelFilter();
-  persp.fov = 70;
-  persp.updateProjectionMatrix();
-  // North of the toilet, looking southwest across the washer, shower and basin.
-  placeEye(1.66, 4.50, 1.50, 0.68, 4.15, 1.00);
-}
-
-function placeAtDoor(): void {
-  levelFilter = "1";
-  syncLevelButtons();
-  applyLevelFilter();
-  persp.fov = 42;
-  persp.updateProjectionMatrix();
-  placeEye(2.78, 3.92, 1.36, 1.96, 4.28, 1.08);
-}
-
 function setSplash(lilac: boolean): void {
   lilacSplash = lilac;
   document.querySelector("#splash-marble")!.classList.toggle("active", !lilac);
@@ -458,16 +501,13 @@ function setSplash(lilac: boolean): void {
     mesh.material = lilac ? mats.lilac : mats.marble;
     const meta = mesh.userData.meta as BuildMeta;
     meta.name = lilac ? "Фартук: сиреневая плитка" : "Фартук «Каспий золотой»";
-    meta.source = lilac
-      ? "Вариант с рендера render_lilac.jpg. Основная схема — мрамор."
-      : "Спецификация кухни: стеновая панель «Каспий золотой», высота 582 мм по развёртке";
   }
 }
 
 function addKitchenBacksplash(): void {
   const room = roomBox(layout.kitchen.room);
   if (!room) return;
-  const bases = layout.furniture.filter((item) => item.kitchen && item.room === layout.kitchen.room && (item.type === "kitchenBase" || item.type === "kitchenSink" || item.type === "oven" || item.type === "fridge"));
+  const bases = layout.furniture.filter((item) => item.kitchen && item.room === layout.kitchen.room && (item.type === "kitchenBase" || item.type === "kitchenSink" || item.type === "oven" || item.type === "dishwasher" || item.type === "fridge"));
   if (!bases.length) return;
   const top = 870 + 38 + layout.kitchen.backsplashMm;
   const bottom = 870 + 38;
@@ -492,9 +532,7 @@ function addSplash(x0: number, y0: number, x1: number, y1: number, z0: number, z
     kind: "wall",
     id: "kitchen-backsplash",
     name: lilacSplash ? "Фартук: сиреневая плитка" : "Фартук «Каспий золотой»",
-    source: lilacSplash
-      ? "Вариант с рендера render_lilac.jpg. Основная схема — мрамор."
-      : "Спецификация кухни и рендер render_variant.jpg: стеновая панель «Каспий золотой», высота 582 мм по развёртке",
+    source: "Спецификация кухни: стеновая панель «Каспий золотой», высота 582 мм по развёртке",
     estimated: true,
     size: `высота ${layout.kitchen.backsplashMm} мм`,
     level: "level1",
@@ -503,39 +541,11 @@ function addSplash(x0: number, y0: number, x1: number, y1: number, z0: number, z
   splashMeshes.push(mesh);
 }
 
-function placeOnStair(): void {
-  const foot = geometry.stair.footprint?.lowerAndTurn;
-  const upper = geometry.stair.footprint?.upper;
-  if (!foot || !upper) return;
-  const lower = {
-    x0: Math.min(...foot.map((p) => p[0])),
-    y0: Math.min(...foot.map((p) => p[1])),
-    x1: Math.max(...foot.map((p) => p[0])),
-    y1: Math.max(...foot.map((p) => p[1])),
-  };
-  const top = {
-    x0: Math.min(...upper.map((p) => p[0])),
-    y0: Math.min(...upper.map((p) => p[1])),
-    x1: Math.max(...upper.map((p) => p[0])),
-    y1: Math.max(...upper.map((p) => p[1])),
-  };
-  const x = ((lower.x0 + lower.x1) / 2) / 1000;
-  persp.fov = 52;
-  persp.updateProjectionMatrix();
-  // Close to the open south side, looking at the lower flight, risers and black frame.
-  placeEye(x + 0.04, 3.30, 1.12, x - 0.02, 4.42, 0.70);
-}
-
-function placeEye(x: number, y: number, z: number, tx: number, ty: number, tz: number): void {
-  mode = "orbit";
-  orbit.enabled = false;
-  persp.position.set(x, z, -y);
-  persp.lookAt(tx, tz, -ty);
-  orbit.target.set(tx, tz, -ty);
-}
-
 function onPointerDown(ev: PointerEvent): void {
-  if (mode === "walk") return;
+  if (mode === "walk") {
+    if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
+    return;
+  }
   setPointer(ev);
   const hits = raycaster.intersectObjects(scene.children, true).filter((h) => h.object.visible);
   if (measuring) {
@@ -568,6 +578,10 @@ function onPointerDown(ev: PointerEvent): void {
 }
 
 function onPointerMove(ev: PointerEvent): void {
+  if (mode === "walk" && document.pointerLockElement === canvas) {
+    applyLook(walkState, ev.movementX, ev.movementY);
+    return;
+  }
   if (!dragging || !selectedFurniture || mode === "walk") return;
   setPointer(ev);
   const floorY = (selectedFurniture.level === "level1" ? 0 : layout.levelStackMm) * MM;
@@ -599,15 +613,11 @@ function snapToWall(x: number, y: number, item: FurnitureItem): { x: number; y: 
   ];
   let best = { x, y, dist: 90 };
   for (const wall of walls) {
-    const left = wall.x + wall.w;
-    const right = wall.x;
-    const bottom = wall.y + wall.h;
-    const top = wall.y;
     const candidates = [
-      { x: left, y, dist: Math.abs(x - left) },
-      { x: right - item.w, y, dist: Math.abs(x + item.w - right) },
-      { x, y: bottom, dist: Math.abs(y - bottom) },
-      { x, y: top - item.d, dist: Math.abs(y + item.d - top) },
+      { x: wall.x + wall.w, y, dist: Math.abs(x - (wall.x + wall.w)) },
+      { x: wall.x - item.w, y, dist: Math.abs(x + item.w - wall.x) },
+      { x, y: wall.y + wall.h, dist: Math.abs(y - (wall.y + wall.h)) },
+      { x, y: wall.y - item.d, dist: Math.abs(y + item.d - wall.y) },
     ];
     for (const c of candidates) if (c.dist < best.dist) best = c;
   }
@@ -764,13 +774,69 @@ function resetVariant(): void {
 
 function onKey(e: KeyboardEvent): void {
   keys.add(e.key.toLowerCase());
-  if (mode === "walk") return;
+  codes.add(e.code);
+  if (mode === "walk") {
+    if (isMoveCode(e.code) || e.code === "Space") e.preventDefault();
+    if (e.code === "KeyE" || e.key === "e" || e.key === "у" || e.key === "У") {
+      const door = interactDoor(doors, walkState);
+      if (door) showToast(door.open ? "Дверь открыта" : "Дверь закрыта");
+    }
+    if (e.code === "KeyM" || e.key === "m" || e.key === "ь" || e.key === "Ь") {
+      showMap = !showMap;
+      minimap.classList.toggle("hidden", !showMap);
+    }
+    const digit = e.code.startsWith("Digit") ? e.code.slice(5) : e.key;
+    if (/^[0-9]$/.test(digit)) teleport(digit);
+    return;
+  }
   if (e.key === "r" || e.key === "R" || e.key === "к" || e.key === "К") rotateSelected(15);
   if (e.key === "Delete" || e.key === "Backspace") deleteSelected();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
     e.preventDefault();
     duplicateSelected();
   }
+}
+
+function teleport(key: string): void {
+  const spot = layout.tour?.find((item) => item.key === key);
+  if (!spot) return;
+  walkState.x = spot.x;
+  walkState.y = spot.y;
+  walkState.feet = spot.level === "level2" ? layout.levelStackMm : 0;
+  walkState.yaw = THREE.MathUtils.degToRad(spot.yawDeg);
+  walkState.pitch = 0;
+  walkState.vx = 0;
+  walkState.vy = 0;
+  walkState.level = spot.level;
+  if (mode !== "walk") beginWalk();
+  showToast(spot.name);
+}
+
+function showToast(text: string): void {
+  roomToast.textContent = text;
+  roomToast.classList.remove("hidden");
+  toastUntil = performance.now() + 2200;
+}
+
+function setEvening(next: boolean): void {
+  evening = next;
+  document.querySelector("#toggle-evening")!.textContent = evening ? "День" : "Вечер";
+  applyDaylight(evening, sun, hemi, ambient, scene, exterior.getObjectByName("sky") ?? null);
+  setEveningLights(practicals, spots, evening);
+  furnitureRoot.traverse((obj) => {
+    if (obj.name !== "underlight" && obj.name !== "practical") return;
+    if ((obj as THREE.PointLight).isLight) (obj as THREE.PointLight).intensity = evening ? 0.9 : 0.08;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = evening ? 1.6 : 0.2;
+  });
+}
+
+function setQuality(next: Quality): void {
+  quality = next;
+  document.querySelector("#toggle-quality")!.textContent = next === "high" ? "Качество: высокое" : "Качество: низкое";
+  sun.shadow.mapSize.set(next === "high" ? 2048 : 1024, next === "high" ? 2048 : 1024);
+  rig.setQuality(next, canvas.clientWidth, canvas.clientHeight);
+  resize();
 }
 
 function setPointer(ev: PointerEvent): void {
@@ -790,7 +856,35 @@ function drawMeasure(): void {
 }
 
 function tick(): void {
-  if (mode === "walk" && walk.isLocked) updateWalk();
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  updateDoors(doors, dt);
+  if (mode === "walk" && started) {
+    const moving = stepWalk(walkState, dt, codes, keys, {
+      layout,
+      geometry,
+      colliders,
+      furniture,
+      doors,
+      steps: stair.steps,
+    });
+    const running = codes.has("ShiftLeft") || codes.has("ShiftRight");
+    syncCamera(persp, walkState, layout.defaults.eyeHeightMm, moving, running);
+    const room = roomAt(geometry, layout, walkState.x, walkState.y, walkState.feet);
+    if (room && room.code !== lastRoom) {
+      lastRoom = room.code;
+      showToast(room.name);
+    }
+    const near = nearestDoor(doors, walkState.x, walkState.y, walkState.feet, 1500);
+    doorHint.classList.toggle("hidden", !near);
+    if (near) doorHint.textContent = near.open ? "E — закрыть дверь" : "E — открыть дверь";
+    if (showMap) drawMinimap(minimap, geometry, layout, walkState);
+  }
+  if (toastUntil && now > toastUntil) {
+    roomToast.classList.add("hidden");
+    toastUntil = 0;
+  }
   if (mode === "orbit") orbit.update();
   if (mode === "plan") {
     ortho.up.set(0, 0, -1);
@@ -800,59 +894,7 @@ function tick(): void {
   applyLevelFilter();
   updateLabels();
   const cam = mode === "plan" ? ortho : persp;
-  renderer.render(scene, cam);
-}
-
-function updateWalk(): void {
-  const speed = (keys.has("shift") ? 2.6 : 1.45) * 0.016;
-  const forward = new THREE.Vector3();
-  persp.getWorldDirection(forward);
-  forward.y = 0;
-  forward.normalize();
-  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-  const delta = new THREE.Vector3();
-  if (keys.has("w") || keys.has("ц")) delta.add(forward);
-  if (keys.has("s") || keys.has("ы")) delta.sub(forward);
-  if (keys.has("d") || keys.has("в")) delta.add(right);
-  if (keys.has("a") || keys.has("ф")) delta.sub(right);
-  if (delta.lengthSq() > 0) delta.normalize().multiplyScalar(speed);
-
-  const pos = persp.position;
-  const eye = layout.defaults.eyeHeightMm * MM;
-  let x = pos.x / MM;
-  let y = -pos.z / MM;
-  const feet = pos.y - eye;
-  const tryMove = (nx: number, ny: number) => !hitsWall(nx, ny, feet * 1000);
-  if (tryMove(x + delta.x / MM, y)) x += delta.x / MM;
-  const dy = -delta.z / MM;
-  if (tryMove(x, y + dy)) y += dy;
-
-  const ground = groundMm(x, y, feet * 1000);
-  pos.set(x * MM, ground * MM + eye, -y * MM);
-}
-
-function hitsWall(x: number, y: number, feetMm: number): boolean {
-  const r = layout.defaults.walkRadiusMm ?? 180;
-  const onStair = stairHeight(stair.steps, x, y, feetMm) != null;
-  for (const c of colliders) {
-    if (onStair && !c.exterior) continue;
-    if (feetMm + 200 > c.z1 || feetMm + 1600 < c.z0) continue;
-    const nx = Math.max(c.x0, Math.min(x, c.x1));
-    const ny = Math.max(c.y0, Math.min(y, c.y1));
-    const dx = x - nx;
-    const dy = y - ny;
-    if (dx * dx + dy * dy < r * r) return true;
-  }
-  return false;
-}
-
-function groundMm(x: number, y: number, feetMm: number): number {
-  const step = stairHeight(stair.steps, x, y, feetMm);
-  if (step != null) return step;
-  const l2 = geometry.levels.find((l) => l.id === "level2")!;
-  const onL2 = l2.rooms.some((r) => pointInPolygon(x, y, r.polygon));
-  if (onL2 && feetMm > 2500) return layout.levelStackMm;
-  return 0;
+  rig.render(scene, cam, mode !== "plan");
 }
 
 function updateLabels(): void {
@@ -861,18 +903,15 @@ function updateLabels(): void {
   const cam = ortho;
   const rect = canvas.getBoundingClientRect();
   for (const lab of labelData) {
-    if (levelFilter === "1" && lab.level !== "level1") continue;
-    if (levelFilter === "2" && lab.level !== "level2") continue;
-    if (levelFilter === "both" && lab.level !== planLevel) continue;
+    if (planLevel !== lab.level) continue;
     const v = planToWorld(lab.x, lab.y, lab.z).project(cam);
     const el = document.createElement("div");
     el.className = "room-label";
-    el.textContent = lab.text.split(" · ")[0];
+    el.textContent = lab.text;
     el.style.left = `${((v.x + 1) / 2) * rect.width}px`;
     el.style.top = `${((-v.y + 1) / 2) * rect.height}px`;
     labelsEl.appendChild(el);
   }
-  // Габарит наружного контура.
   const outer = geometry.levels.find((level) => level.id === planLevel)?.outer ?? geometry.levels[0].outer;
   const dim = document.createElement("div");
   dim.className = "room-label";
@@ -880,21 +919,6 @@ function updateLabels(): void {
   dim.style.left = "50%";
   dim.style.top = "92%";
   labelsEl.appendChild(dim);
-  addDim(String(outer.width), outer.x + outer.width / 2, outer.y - 180);
-  addDim(String(outer.depth), outer.x - 280, outer.y + outer.depth / 2);
-}
-
-function addDim(text: string, x: number, y: number): void {
-  const cam = ortho;
-  const rect = canvas.getBoundingClientRect();
-  const base = planLevel === "level2" ? layout.levelStackMm : 0;
-  const v = planToWorld(x, y, base + 40).project(cam);
-  const el = document.createElement("div");
-  el.className = "room-label dim-label";
-  el.textContent = `${text} мм`;
-  el.style.left = `${((v.x + 1) / 2) * rect.width}px`;
-  el.style.top = `${((-v.y + 1) / 2) * rect.height}px`;
-  labelsEl.appendChild(el);
 }
 
 function resize(): void {
@@ -903,6 +927,7 @@ function resize(): void {
   renderer.setSize(w, h, false);
   persp.aspect = w / Math.max(1, h);
   persp.updateProjectionMatrix();
+  rig?.resize(w, h);
   if (mode === "plan") framePlan();
 }
 
@@ -943,4 +968,36 @@ function fittedItem(item: FurnitureItem): FurnitureItem {
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+}
+
+function exposeTourApi(): void {
+  const api = {
+    start: () => beginWalk(),
+    teleport,
+    place: (x: number, y: number, level: "level1" | "level2" = "level1") => {
+      if (mode !== "walk") beginWalk();
+      walkState.x = x;
+      walkState.y = y;
+      walkState.level = level;
+      walkState.feet = level === "level2" ? layout.levelStackMm : 0;
+      walkState.vx = 0;
+      walkState.vy = 0;
+    },
+    look: (yawDeg: number, pitchDeg = 0) => {
+      walkState.yaw = THREE.MathUtils.degToRad(yawDeg);
+      walkState.pitch = THREE.MathUtils.degToRad(pitchDeg);
+    },
+    face: (x: number, y: number) => {
+      walkState.yaw = Math.atan2(-(x - walkState.x), y - walkState.y);
+    },
+    hold: (code: string, down: boolean) => {
+      if (down) codes.add(code);
+      else codes.delete(code);
+    },
+    openNearby: () => interactDoor(doors, walkState),
+    state: () => ({ ...walkState, room: roomAt(geometry, layout, walkState.x, walkState.y, walkState.feet) }),
+    setEvening,
+    setQuality,
+  };
+  (window as unknown as { __apartment: typeof api }).__apartment = api;
 }

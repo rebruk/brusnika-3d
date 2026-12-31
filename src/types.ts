@@ -146,6 +146,7 @@ export interface FurnitureItem {
   round?: boolean;
   kitchen?: boolean;
   estimated?: boolean;
+  source?: string;
   face?: Face;
   fitSoffit?: boolean;
 }
@@ -190,6 +191,20 @@ export interface LayoutFile {
   catalogue: Array<{ type: string; name: string; w: number; d: number; h: number; color: string }>;
   notes: string[];
   extraWalls: Array<WallDef & { level: LevelId }>;
+  doors?: Array<{
+    id: string;
+    hinge: "start" | "end";
+    into: "positive" | "negative";
+    source: string;
+  }>;
+  tour?: Array<{
+    key: string;
+    name: string;
+    level: LevelId;
+    x: number;
+    y: number;
+    yawDeg: number;
+  }>;
   stair: {
     flights: { bottom: number; winders: number; upper: number };
     flightsSource: string;
