@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Квартира 8.4.4 — конфигуратор</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <strong>Квартира 8.4.4</strong>
+          <span>ЖК Брусника · Павел · 8 и 9 этаж</span>
+        </div>
+        <div class="modes" id="mode-buttons">
+          <button data-mode="plan" class="active">План</button>
+          <button data-mode="orbit">Обзор</button>
+          <button data-mode="walk">Прогулка</button>
+        </div>
+        <div class="levels" id="level-buttons">
+          <button data-level="1">1 уровень</button>
+          <button data-level="2">2 уровень</button>
+          <button data-level="both" class="active">Оба</button>
+          <button data-cutaway="1" id="cutaway-btn">Разрез</button>
+          <button data-measure="1" id="measure-btn">Рулетка</button>
+        </div>
+      </header>
+
+      <aside class="panel left">
+        <h2>Каталог</h2>
+        <div id="catalogue" class="catalogue"></div>
+        <h2>Варианты</h2>
+        <div class="variant-row">
+          <input id="variant-name" type="text" placeholder="Название варианта" />
+          <button id="save-variant">Сохранить</button>
+        </div>
+        <select id="variant-list" size="5"></select>
+        <div class="variant-actions">
+          <button id="load-variant">Загрузить</button>
+          <button id="export-variant">Экспорт JSON</button>
+          <button id="import-variant">Импорт JSON</button>
+          <button id="reset-variant">Сбросить</button>
+        </div>
+        <input id="import-file" type="file" accept="application/json" hidden />
+        <h2>Замечания к геометрии</h2>
+        <ul id="notes" class="notes"></ul>
+      </aside>
+
+      <main class="viewport">
+        <canvas id="scene"></canvas>
+        <div id="labels" class="labels"></div>
+        <div id="measure-label" class="measure-label hidden"></div>
+        <div id="walk-hint" class="walk-hint hidden">WASD — идти, мышь — смотреть, Shift — быстрее, Esc — выйти. Лестница соединяет уровни.</div>
+        <div id="status" class="status">Загрузка geometry.json…</div>
+      </main>
+
+      <aside class="panel right">
+        <h2>Инспектор</h2>
+        <div id="inspector" class="inspector">
+          <p class="muted">Выберите стену, пол, проём или предмет.</p>
+        </div>
+        <div id="selection-actions" class="selection-actions hidden">
+          <button id="rot-left">Повернуть −15°</button>
+          <button id="rot-right">Повернуть +15°</button>
+          <button id="dup-item">Дублировать</button>
+          <button id="del-item">Удалить</button>
+        </div>
+        <label class="color-row">Цвет / отделка
+          <input id="color-picker" type="color" value="#c8c2b4" />
+        </label>
+        <label class="check-row"><input id="snap-grid" type="checkbox" checked /> Привязка к сетке 50 мм</label>
+        <label class="check-row"><input id="snap-wall" type="checkbox" checked /> Привязка к стенам</label>
+        <p class="hint">В плане и обзоре: перетащите предмет по полу. R — поворот, Delete — удалить, Ctrl+D — копия.</p>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
