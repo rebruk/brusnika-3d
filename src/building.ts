@@ -9,10 +9,11 @@ import type {
   OpeningDef,
   RoomDef,
   WallDef,
+  FinishDef,
 } from "./types";
 import type { Mats } from "./materials";
 import { materialByFinish } from "./materials";
-import { addPlanBox, boundsOf, MM, polygonCentroid, polygonMesh } from "./geom";
+import { addPlanBox, boundsOf, MM, planToWorld, polygonCentroid, polygonMesh } from "./geom";
 import { openingHeightMm, roomLabel, windowSill } from "./data";
 
 export interface BuiltLevel {
@@ -120,7 +121,7 @@ export function buildLevel(
       z: baseMm + 40,
     });
 
-    addRoomLinings(group, room, finish?.wall, finish?.accentWall, finish?.accentEdge, finish?.accentNote, baseMm, room.height ?? wallH, mats, level.id, openings, level);
+    addRoomLinings(group, room, finish, baseMm, room.height ?? wallH, mats, level.id, openings, level);
   }
 
   if (level.id === "level2") {
@@ -187,10 +188,7 @@ function roomSize(room: { width?: number; depth?: number; height?: number | null
 function addRoomLinings(
   group: THREE.Group,
   room: RoomDef,
-  wallKey: string | undefined,
-  accentKey: string | undefined,
-  accentEdge: string | undefined,
-  accentNote: string | undefined,
+  finish: FinishDef | undefined,
   baseMm: number,
   height: number,
   mats: Mats,
@@ -198,6 +196,10 @@ function addRoomLinings(
   openings: OpeningDef[],
   levelDef: LevelDef,
 ): void {
+  const wallKey = finish?.wall;
+  const accentKey = finish?.accentWall;
+  const accentEdge = finish?.accentEdge;
+  const accentNote = finish?.accentNote;
   const special = wallKey && wallKey !== "ral7047";
   if (!special && !accentKey) return;
   const box = boundsOf(room.polygon);
@@ -207,6 +209,7 @@ function addRoomLinings(
     { edge: "west", x0: box.x0, y0: box.y0, x1: box.x0 + 12, y1: box.y1 },
     { edge: "east", x0: box.x1 - 12, y0: box.y0, x1: box.x1, y1: box.y1 },
   ];
+  const tileTop = finish?.wallHeightMm && finish.wallHeightMm < height ? finish.wallHeightMm : height;
   for (const edge of edges) {
     const useAccent = accentKey && accentEdge === edge.edge;
     if (!special && !useAccent) continue;
@@ -226,16 +229,25 @@ function addRoomLinings(
         const x1 = alongX ? b : edge.x1;
         const y0 = alongX ? edge.y0 : a;
         const y1 = alongX ? edge.y1 : b;
-        addPlanBox(group, x0, y0, x1, y1, baseMm, baseMm + height, mat, {
-          kind: "wall",
+        const meta = {
+          kind: "wall" as const,
           id: `lining-${room.code}-${edge.edge}`,
           name: useAccent ? `Обои: ${room.code}` : `Отделка стен: ${room.code}`,
           source: useAccent ? (accentNote ?? room.source) : `Отделка из layout.json для ${room.code}`,
-          estimated: false,
+          estimated: Boolean(finish?.wallHeightMm),
           size: `${Math.round(alongX ? box.x1 - box.x0 : box.y1 - box.y0)} мм`,
           level,
           surfaceId: `wall:${level}:${room.code}:${edge.edge}`,
-        });
+        };
+        addPlanBox(group, x0, y0, x1, y1, baseMm, baseMm + tileTop, mat, meta);
+        if (tileTop < height && finish?.wallAbove && !useAccent) {
+          addPlanBox(group, x0, y0, x1, y1, baseMm + tileTop, baseMm + height, materialByFinish(mats, finish.wallAbove), {
+            ...meta,
+            id: `lining-above-${room.code}-${edge.edge}`,
+            name: `Стена выше плитки: ${room.code}`,
+            source: `Выше ${tileTop} мм — ${finish.wallAbove}`,
+          });
+        }
       }
       cursor = Math.max(cursor, gap.b);
     }
@@ -387,10 +399,49 @@ function addOpeningFill(
   const leafT = 40;
   if (alongX) {
     addPlanBox(group, a + 30, wall.y + 10, b - 30, wall.y + 10 + leafT, baseMm, baseMm + head, mats.door, meta);
-    addPlanBox(group, b - 120, wall.y + leafT + 10, b - 90, wall.y + leafT + 28, baseMm + 1000, baseMm + 1030, mats.gold, meta);
+    addDoorHandle(group, b - 110, wall.y + leafT + 18, baseMm + 1050, true, mats, meta);
   } else {
     addPlanBox(group, wall.x + 10, a + 30, wall.x + 10 + leafT, b - 30, baseMm, baseMm + head, mats.door, meta);
-    addPlanBox(group, wall.x + leafT + 10, b - 120, wall.x + leafT + 28, b - 90, baseMm + 1000, baseMm + 1030, mats.gold, meta);
+    addDoorHandle(group, wall.x + leafT + 18, b - 110, baseMm + 1050, false, mats, meta);
+  }
+}
+
+function addDoorHandle(
+  group: THREE.Group,
+  xMm: number,
+  yMm: number,
+  zMm: number,
+  alongX: boolean,
+  mats: Mats,
+  meta: BuildMeta,
+): void {
+  const handleMeta: BuildMeta = {
+    ...meta,
+    id: `${meta.id}-handle`,
+    name: "Ручка Vantage V34SG SL",
+    source: "Фото handles_vantage.jpg: Vantage V34SG SL, сатинированное золото, круглая розетка и прямой рычаг.",
+    estimated: true,
+    size: "розетка ≈ 54 мм, рычаг ≈ 120 мм",
+  };
+  const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.008, 24), mats.gold);
+  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.118, 12), mats.gold);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.009, 12, 10), mats.gold);
+  if (alongX) lever.rotation.z = Math.PI / 2;
+  else lever.rotation.x = Math.PI / 2;
+  if (alongX) {
+    rose.rotation.x = Math.PI / 2;
+    lever.position.copy(planToWorld(xMm - 58, yMm + 16, zMm));
+    tip.position.copy(planToWorld(xMm - 116, yMm + 16, zMm));
+  } else {
+    rose.rotation.z = Math.PI / 2;
+    lever.position.copy(planToWorld(xMm + 16, yMm - 58, zMm));
+    tip.position.copy(planToWorld(xMm + 16, yMm - 116, zMm));
+  }
+  rose.position.copy(planToWorld(xMm, yMm, zMm));
+  for (const mesh of [rose, lever, tip]) {
+    mesh.castShadow = true;
+    mesh.userData.meta = handleMeta;
+    group.add(mesh);
   }
 }
 

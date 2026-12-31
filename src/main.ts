@@ -84,6 +84,8 @@ let selected: THREE.Object3D | null = null;
 let selectedFurniture: FurnitureItem | null = null;
 let dragging = false;
 let planLevel: LevelId = "level1";
+let lilacSplash = false;
+const splashMeshes: THREE.Mesh[] = [];
 const keys = new Set<string>();
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
@@ -144,6 +146,7 @@ async function init(): Promise<void> {
   bindUi();
   setMode(mode);
   applyHash();
+  window.addEventListener("hashchange", () => applyHash());
   statusEl.textContent = "Геометрия загружена из geometry.json";
   window.setTimeout(() => statusEl.classList.add("hidden"), 2200);
   resize();
@@ -154,8 +157,14 @@ function rebuildFurniture(): void {
   furnitureRoot.clear();
   for (const item of furniture) {
     const fitted = fittedItem(item);
-    const group = createFurnitureMesh(fitted, mats, fitted.h);
-    placeFurniture(group, fitted, fitted.level === "level1" ? 0 : layout.levelStackMm);
+    const turned = fitted.face === "east" || fitted.face === "west";
+    const meshItem = turned ? { ...fitted, w: fitted.d, d: fitted.w } : fitted;
+    const group = createFurnitureMesh(meshItem, mats, fitted.h);
+    placeFurniture(
+      group,
+      turned ? { ...fitted, rot: fitted.face === "east" ? 90 : -90 } : fitted,
+      fitted.level === "level1" ? 0 : layout.levelStackMm,
+    );
     if (colors[item.id]) tintGroup(group, colors[item.id]);
     group.userData.meta = {
       kind: "furniture",
@@ -259,6 +268,8 @@ function bindUi(): void {
   document.querySelector("#import-variant")!.addEventListener("click", () => document.querySelector<HTMLInputElement>("#import-file")!.click());
   document.querySelector("#import-file")!.addEventListener("change", importVariant);
   document.querySelector("#reset-variant")!.addEventListener("click", resetVariant);
+  document.querySelector("#splash-marble")!.addEventListener("click", () => setSplash(false));
+  document.querySelector("#splash-lilac")!.addEventListener("click", () => setSplash(true));
   document.querySelector("#rot-left")!.addEventListener("click", () => rotateSelected(-15));
   document.querySelector("#rot-right")!.addEventListener("click", () => rotateSelected(15));
   document.querySelector("#dup-item")!.addEventListener("click", duplicateSelected);
@@ -373,9 +384,17 @@ function applyHash(): void {
     syncLevelButtons();
     setMode("plan");
   } else if (hash === "orbit") setMode("orbit");
-  else if (hash === "walk" || hash === "kitchen" || hash === "stair") setMode("orbit");
+  else if (hash === "walk" || hash === "kitchen" || hash === "stair" || hash === "wc" || hash === "bath" || hash === "door") setMode("orbit");
+  if (hash === "kitchen" || hash === "stair" || hash === "bath" || hash === "door") {
+    levelFilter = "1";
+    syncLevelButtons();
+    applyLevelFilter();
+  }
   if (hash === "kitchen") placeInKitchen();
   if (hash === "stair") placeOnStair();
+  if (hash === "wc") placeInWc();
+  if (hash === "bath") placeInBath();
+  if (hash === "door") placeAtDoor();
   if (hash === "plan") {
     planLevel = "level1";
     levelFilter = "1";
@@ -396,9 +415,53 @@ function roomBox(code: string): { x0: number; y0: number; x1: number; y1: number
 }
 
 function placeInKitchen(): void {
-  persp.fov = 68;
+  persp.fov = 58;
   persp.updateProjectionMatrix();
-  placeEye(5.7, 0.95, 1.62, 4.05, 2.7, 1.15);
+  // East of the dining table, looking across the open side of the L.
+  placeEye(6.38, 2.18, 1.56, 4.10, 2.48, 1.18);
+}
+
+function placeInWc(): void {
+  levelFilter = "2";
+  syncLevelButtons();
+  applyLevelFilter();
+  persp.fov = 64;
+  persp.updateProjectionMatrix();
+  // North of the bath, looking at the tiled corner, basin and toilet.
+  placeEye(1.62, 4.36, 4.62, 0.88, 5.02, 4.28);
+}
+
+function placeInBath(): void {
+  levelFilter = "1";
+  syncLevelButtons();
+  applyLevelFilter();
+  persp.fov = 70;
+  persp.updateProjectionMatrix();
+  // North of the toilet, looking southwest across the washer, shower and basin.
+  placeEye(1.66, 4.50, 1.50, 0.68, 4.15, 1.00);
+}
+
+function placeAtDoor(): void {
+  levelFilter = "1";
+  syncLevelButtons();
+  applyLevelFilter();
+  persp.fov = 42;
+  persp.updateProjectionMatrix();
+  placeEye(2.78, 3.92, 1.36, 1.96, 4.28, 1.08);
+}
+
+function setSplash(lilac: boolean): void {
+  lilacSplash = lilac;
+  document.querySelector("#splash-marble")!.classList.toggle("active", !lilac);
+  document.querySelector("#splash-lilac")!.classList.toggle("active", lilac);
+  for (const mesh of splashMeshes) {
+    mesh.material = lilac ? mats.lilac : mats.marble;
+    const meta = mesh.userData.meta as BuildMeta;
+    meta.name = lilac ? "Фартук: сиреневая плитка" : "Фартук «Каспий золотой»";
+    meta.source = lilac
+      ? "Вариант с рендера render_lilac.jpg. Основная схема — мрамор."
+      : "Спецификация кухни: стеновая панель «Каспий золотой», высота 582 мм по развёртке";
+  }
 }
 
 function addKitchenBacksplash(): void {
@@ -425,16 +488,19 @@ function addKitchenBacksplash(): void {
 function addSplash(x0: number, y0: number, x1: number, y1: number, z0: number, z1: number): void {
   const group = levelGroups.get("level1");
   if (!group) return;
-  addPlanBox(group, x0, y0, x1, y1, z0, z1, mats.marble, {
+  const mesh = addPlanBox(group, x0, y0, x1, y1, z0, z1, lilacSplash ? mats.lilac : mats.marble, {
     kind: "wall",
     id: "kitchen-backsplash",
-    name: "Фартук «Каспий золотой»",
-    source: "Спецификация кухни: стеновая панель «Каспий золотой», высота 582 мм по развёртке",
+    name: lilacSplash ? "Фартук: сиреневая плитка" : "Фартук «Каспий золотой»",
+    source: lilacSplash
+      ? "Вариант с рендера render_lilac.jpg. Основная схема — мрамор."
+      : "Спецификация кухни и рендер render_variant.jpg: стеновая панель «Каспий золотой», высота 582 мм по развёртке",
     estimated: true,
     size: `высота ${layout.kitchen.backsplashMm} мм`,
     level: "level1",
     surfaceId: "wall:level1:kitchen-backsplash",
   });
+  splashMeshes.push(mesh);
 }
 
 function placeOnStair(): void {
@@ -454,7 +520,10 @@ function placeOnStair(): void {
     y1: Math.max(...upper.map((p) => p[1])),
   };
   const x = ((lower.x0 + lower.x1) / 2) / 1000;
-  placeEye(x, 2.55, 1.75, x, 4.35, 0.55);
+  persp.fov = 52;
+  persp.updateProjectionMatrix();
+  // Close to the open south side, looking at the lower flight, risers and black frame.
+  placeEye(x + 0.04, 3.30, 1.12, x - 0.02, 4.42, 0.70);
 }
 
 function placeEye(x: number, y: number, z: number, tx: number, ty: number, tz: number): void {

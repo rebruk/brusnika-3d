@@ -157,6 +157,8 @@ export interface FinishDef {
   accentWall?: string;
   accentEdge?: Face;
   accentNote?: string;
+  wallHeightMm?: number;
+  wallAbove?: string;
   label?: string;
 }
 
@@ -229,6 +231,7 @@ export interface StairStep {
   riser: number;
   underside: number;
   polygon: [number, number][];
+  section: string;
   estimated: boolean;
   source: string;
 }
