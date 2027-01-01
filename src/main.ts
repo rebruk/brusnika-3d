@@ -148,21 +148,22 @@ async function init(): Promise<void> {
   walkState = createWalkState(layout);
 
   const stack = layout.levelStackMm;
+  stair = buildStair(geometry, layout, mats);
+  const upperStart = stair.steps.find((step) => step.section === "upper");
   for (const level of geometry.levels) {
     const base = level.id === "level1" ? 0 : stack;
-    const built = buildLevel(level, layout, mats, base, level.id === "level2");
+    const built = buildLevel(level, layout, mats, base, level.id === "level2", upperStart);
     scene.add(built.group);
     levelGroups.set(level.id, built.group);
     colliders.push(...built.colliders);
     doors.push(...built.doors);
     for (const lab of built.labels) labelData.push({ ...lab, level: level.id });
-    const details = buildLevelDetails(level, layout, mats, base);
+    const details = buildLevelDetails(level, layout, mats, base, upperStart?.y0);
     built.group.add(details.group);
     practicals.push(...details.practicals);
     spots.push(...details.spots);
   }
 
-  stair = buildStair(geometry, layout, mats);
   scene.add(stair.group);
   addKitchenBacksplash();
   const soffit = buildWardrobeSoffit(geometry, layout, stair.steps, mats);
@@ -516,7 +517,7 @@ function addKitchenBacksplash(): void {
   if (!bases.length) return;
   const top = 870 + 38 + layout.kitchen.backsplashMm;
   const bottom = 870 + 38;
-  const west = bases.filter((item) => item.x <= room.x0 + 40);
+  const west = bases.filter((item) => item.x <= room.x0 + 40 && item.type !== "fridge" && item.id !== "k-drawers");
   if (west.length) {
     const y0 = Math.min(...west.map((item) => item.y));
     const y1 = Math.max(...west.map((item) => item.y + item.d));
@@ -808,6 +809,7 @@ function teleport(key: string): void {
   walkState.x = spot.x;
   walkState.y = spot.y;
   walkState.feet = spot.level === "level2" ? layout.levelStackMm : 0;
+  walkState.viewFeet = walkState.feet;
   walkState.yaw = THREE.MathUtils.degToRad(spot.yawDeg);
   walkState.pitch = 0;
   walkState.vx = 0;
@@ -881,7 +883,7 @@ function tick(): void {
       lastRoom = room.code;
       showToast(room.name);
     }
-    const near = nearestDoor(doors, walkState.x, walkState.y, walkState.feet, 1500);
+    const near = nearestDoor(doors, walkState.x, walkState.y, walkState.feet);
     doorHint.classList.toggle("hidden", !near);
     if (near) doorHint.textContent = near.open ? "E — закрыть дверь" : "E — открыть дверь";
     if (showMap) drawMinimap(minimap, geometry, layout, walkState);
@@ -926,11 +928,9 @@ function updateLabels(): void {
   labelsEl.appendChild(dim);
   if (planLevel === "level1") {
     const marks = [
-      { text: "Шкаф в прихожей", x: 3160, y: 4920 },
       { text: "Полки на кухне", x: 420, y: 560 },
       { text: "Холодильник", x: 700, y: 1190 },
-      { text: "Телевизор", x: 3920, y: 900 },
-      { text: "Диван", x: 6120, y: 1400 },
+      { text: "Пенал", x: 3030, y: 750 },
       { text: "Окно", x: 5380, y: 120 },
       { text: "Низ лестницы", x: 6240, y: 3840 },
       { text: "Проход 900 мм", x: 5000, y: 2940 },
@@ -1030,6 +1030,7 @@ function exposeTourApi(): void {
       walkState.y = y;
       walkState.level = level;
       walkState.feet = level === "level2" ? layout.levelStackMm : 0;
+      walkState.viewFeet = walkState.feet;
       walkState.vx = 0;
       walkState.vy = 0;
     },

@@ -8,6 +8,7 @@ import type {
   LevelId,
   OpeningDef,
   RoomDef,
+  StairStep,
   WallDef,
   FinishDef,
 } from "./types";
@@ -55,6 +56,7 @@ export function buildLevel(
   mats: Mats,
   baseMm: number,
   isTop: boolean,
+  upperStart?: StairStep,
 ): BuiltLevel {
   const group = new THREE.Group();
   group.name = level.id;
@@ -74,7 +76,16 @@ export function buildLevel(
     const floorZ = isBalcony ? baseMm - 20 : baseMm;
     const displayName = roomLabel(room.code, finish?.label ?? room.name, layout);
     if (!(level.id === "level2" && room.code === "stair-l2")) {
-      const floor = polygonMesh(room.polygon, floorMat, floorZ * MM + 0.002, {
+      let floorPolygon = room.polygon;
+      const divider = room.code === layout.kitchen.room && level.walls.find((wall) => wall.id === "l1-part-living");
+      if (divider) {
+        // Continue the kitchen floor across the open end of the partition.
+        const { x0, y0, x1, y1 } = boundsOf(room.polygon);
+        const end = divider.y + divider.h;
+        const farSide = divider.x + divider.w;
+        floorPolygon = [[x0, y0], [x1, y0], [x1, end], [farSide, end], [farSide, y1], [x0, y1]];
+      }
+      const floor = polygonMesh(floorPolygon, floorMat, floorZ * MM + 0.002, {
         kind: "floor",
         id: `floor-${room.code}`,
         name: `Пол: ${displayName}`,
@@ -144,6 +155,15 @@ export function buildLevel(
   const wallIds = new Set(level.walls.map((wall) => wall.id));
   for (const wall of level.walls) {
     const wallOpenings = openings.filter((o) => o.wall === wall.id);
+    // The partition ends under the first straight tread after the turn.
+    if (wall.id === "l1-part-room-stair" && upperStart) {
+      const split = upperStart.y0;
+      const front = { ...wall, h: split - wall.y };
+      const under = { ...wall, y: split, h: wall.y + wall.h - split };
+      buildWall(group, front, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders, doors);
+      buildWall(group, under, [], baseMm, upperStart.underside, finishWall, mats, layout, level.id, colliders, doors);
+      continue;
+    }
     buildWall(group, wall, wallOpenings, baseMm, wallH, finishWall, mats, layout, level.id, colliders, doors);
   }
   for (const extra of layout.extraWalls ?? []) {

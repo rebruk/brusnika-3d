@@ -16,6 +16,7 @@ export function buildLevelDetails(
   layout: LayoutFile,
   mats: Mats,
   baseMm: number,
+  upperStartY?: number,
 ): DetailBuild {
   const group = new THREE.Group();
   group.name = `details-${level.id}`;
@@ -27,7 +28,8 @@ export function buildLevelDetails(
   for (const room of level.rooms) {
     if (!skipSkirt.has(room.code)) addSkirting(group, room, openings, level, baseMm, mats, level.id);
     if (!room.code.includes("balcony") && room.code !== "8.8.4.10" && room.code !== "stair-l1" && room.code !== "stair-l2") {
-      addSpots(group, room, baseMm, room.height ?? (level.id === "level1" ? layout.defaults.wallHeightLevel1Mm : layout.defaults.wallHeightLevel2Mm), spots, practicals, level.id);
+      const ceilingEnd = room.code === layout.stair.soffitRoom ? upperStartY : undefined;
+      addSpots(group, room, baseMm, room.height ?? (level.id === "level1" ? layout.defaults.wallHeightLevel1Mm : layout.defaults.wallHeightLevel2Mm), spots, practicals, level.id, ceilingEnd);
     }
   }
 
@@ -91,7 +93,18 @@ function openingGaps(
   level: LevelDef,
 ): Array<{ a: number; b: number }> {
   const gaps: Array<{ a: number; b: number }> = [];
+  const stair = level.rooms.find((room) => room.code === "stair-l2");
+  if (stair && !edge.alongX) {
+    const opening = boundsOf(stair.polygon);
+    if (edge.x0 >= opening.x0 && edge.x1 <= opening.x1) {
+      gaps.push({ a: opening.y0, b: opening.y1 });
+    }
+  }
   const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
+  const divider = walls.get("l1-part-living");
+  if (divider && !edge.alongX && (edge.x1 === divider.x || edge.x0 === divider.x + divider.w)) {
+    gaps.push({ a: divider.y + divider.h, b: edge.y1 });
+  }
   for (const op of openings) {
     if (op.type === "window" || !op.wall) continue;
     const wall = walls.get(op.wall);
@@ -116,8 +129,10 @@ function addSpots(
   spots: THREE.Mesh[],
   practicals: THREE.PointLight[],
   levelId: LevelId,
+  ceilingEnd?: number,
 ): void {
   const box = boundsOf(room.polygon);
+  if (ceilingEnd != null) box.y1 = Math.min(box.y1, ceilingEnd);
   const cx = (box.x0 + box.x1) / 2;
   const cy = (box.y0 + box.y1) / 2;
   const positions = [

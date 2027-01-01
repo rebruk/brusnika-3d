@@ -172,11 +172,21 @@ export function createFurnitureMesh(item: FurnitureItem, mats: Mats, heightMm = 
     case "kitchenSink":
     case "oven":
     case "dishwasher": {
-      box(g, w, 0.12, d - 0.02, 0, 0.06, 0, oak, 0.006);
-      box(g, w, h - 0.12, d, 0, 0.12 + (h - 0.12) / 2, 0, oak, 0.008);
-      box(g, w - 0.04, h - 0.2, 0.016, 0, 0.18 + (h - 0.2) / 2, d / 2 + 0.006, oak, 0.004);
-      box(g, w + 0.03, 0.038, d + 0.03, 0, h + 0.019, 0.01, mats.marble, 0.006);
-      handle(g, 0, h * 0.62, d / 2 + 0.02, gold);
+      const plinth = item.kitchen ? 0.15 : 0.12;
+      box(g, w, plinth, d - 0.02, 0, plinth / 2, 0, oak, 0.006);
+      box(g, w, h - plinth, d, 0, (h + plinth) / 2, 0, oak, 0.008);
+      box(g, w, 0.038, d, 0, h + 0.019, 0, mats.marble, 0.003);
+      if (item.id === "k-drawers") {
+        const drawer = (h - plinth) / 3;
+        for (let i = 0; i < 3; i++) {
+          const y = plinth + (i + 0.5) * drawer;
+          box(g, w - 0.01, drawer - 0.006, 0.016, 0, y, d / 2 + 0.006, oak, 0.004);
+          handle(g, 0, y, d / 2 + 0.02, gold);
+        }
+      } else if (item.type !== "oven" && item.id !== "k-corner") {
+        box(g, w - 0.01, h - plinth - 0.01, 0.016, 0, (h + plinth) / 2, d / 2 + 0.006, oak, 0.004);
+        handle(g, 0, h * 0.62, d / 2 + 0.02, gold);
+      }
       if (item.type === "kitchenSink") {
         box(g, w * 0.62, 0.02, d * 0.48, 0, h + 0.03, 0.02, tint("#d5dde1", 0.18, 0.4), 0.01);
         cyl(g, 0.012, 0.012, 0.28, 0, h + 0.18, -d * 0.18, mats.metal, 10);
@@ -214,13 +224,33 @@ export function createFurnitureMesh(item: FurnitureItem, mats: Mats, heightMm = 
       break;
     }
     case "hood": {
+      if (item.kitchen) {
+        box(g, w, h, d, 0, h / 2, 0, tint("#d9dde0", 0.28, 0.55), 0.004);
+        break;
+      }
       box(g, w, 0.08, d, 0, 0.04, 0, tint("#d9dde0", 0.28, 0.55), 0.008);
       box(g, w * 0.42, h - 0.08, d * 0.42, 0, 0.08 + (h - 0.08) / 2, -d * 0.08, tint("#cfd4d8", 0.3, 0.5), 0.008);
+      break;
+    }
+    case "wallShelf": {
+      box(g, w, h, d, 0, h / 2, 0, oak, 0.003);
       break;
     }
     case "penal":
     case "vitrine": {
       const glassDoor = item.type === "vitrine";
+      if (glassDoor && item.kitchen) {
+        const panel = d / 2 - 0.01;
+        const frosted = tint("#dce6e5", 0.68);
+        box(g, w - 0.042, 0.146, d - 0.024, 0, 0.073, 0, sage, 0.003);
+        box(g, w, h - 0.146, d - 0.02, 0, (h + 0.146) / 2, -0.01, mats.frame, 0.004);
+        for (const x of [-w / 4, w / 4]) {
+          box(g, w / 2 - 0.003, 0.714, 0.02, x, 0.5045, panel, sage, 0.003);
+          box(g, w / 2 - 0.003, 1.724, 0.02, x, 1.7265, panel, sage, 0.003);
+          box(g, w / 2 - 0.085, 1.63, 0.01, x, 1.7265, panel + 0.006, frosted, 0.003);
+        }
+        break;
+      }
       box(g, w, h, d, 0, h / 2, 0, sage, 0.01);
       box(g, w - 0.05, h * 0.46, 0.012, 0, h * 0.68, d / 2 + 0.006, glassDoor ? mats.glass : sage, 0.004);
       box(g, w - 0.05, h * 0.4, 0.016, 0, h * 0.24, d / 2 + 0.006, sage, 0.006);

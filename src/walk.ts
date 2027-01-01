@@ -10,6 +10,7 @@ export interface WalkState {
   x: number;
   y: number;
   feet: number;
+  viewFeet: number;
   yaw: number;
   pitch: number;
   vx: number;
@@ -18,6 +19,7 @@ export interface WalkState {
   level: LevelId;
 }
 
+const MAX_STEP_MM = 420;
 const MOVE_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
 export function isMoveCode(code: string): boolean {
@@ -31,10 +33,12 @@ export function pressed(codes: Set<string>, keys: Set<string>, code: string, ...
 
 export function createWalkState(layout: LayoutFile): WalkState {
   const start = layout.walkStart;
+  const feet = start.level === "level2" ? layout.levelStackMm : 0;
   return {
     x: start.x,
     y: start.y,
-    feet: start.level === "level2" ? layout.levelStackMm : 0,
+    feet,
+    viewFeet: feet,
     yaw: Math.PI,
     pitch: 0,
     vx: 0,
@@ -52,7 +56,7 @@ export function applyLook(state: WalkState, dx: number, dy: number): void {
 
 export function syncCamera(camera: THREE.PerspectiveCamera, state: WalkState, eyeMm: number, moving: boolean, running: boolean): void {
   const bob = moving ? Math.sin(state.bob) * (running ? 0.018 : 0.01) : 0;
-  camera.position.set(state.x * 0.001, state.feet * 0.001 + eyeMm * 0.001 + bob, -state.y * 0.001);
+  camera.position.set(state.x * 0.001, (state.viewFeet + eyeMm) * 0.001 + bob, -state.y * 0.001);
   camera.rotation.order = "YXZ";
   camera.rotation.y = state.yaw;
   camera.rotation.x = state.pitch;
@@ -101,7 +105,15 @@ export function stepWalk(
   }
 
   const radius = ctx.layout.defaults.walkRadiusMm ?? 160;
-  const tryAxis = (nx: number, ny: number) => !blocked(nx, ny, state.feet, radius, ctx);
+  const tryAxis = (nx: number, ny: number) => {
+    const top = stairHeight(ctx.steps, nx, ny);
+    const onStair = top != null && top <= state.feet + MAX_STEP_MM;
+    const ground = onStair ? top : floorAt(nx, ny, state.feet, ctx);
+    if (Math.abs(ground - state.feet) > MAX_STEP_MM) return false;
+    if (blocked(nx, ny, state.feet, radius, onStair, ctx)) return false;
+    state.feet = ground;
+    return true;
+  };
   const nextX = state.x + state.vx * dt * 1000;
   const nextY = state.y + state.vy * dt * 1000;
   if (tryAxis(nextX, state.y)) state.x = nextX;
@@ -109,11 +121,9 @@ export function stepWalk(
   if (tryAxis(state.x, nextY)) state.y = nextY;
   else state.vy = 0;
 
-  const ground = groundAt(state.x, state.y, state.feet, ctx);
-  const climb = ground - state.feet;
-  const rate = Math.abs(climb) > 40 ? 2.8 : 8;
-  state.feet += climb * (1 - Math.exp(-rate * dt));
-  if (Math.abs(ground - state.feet) < 2) state.feet = ground;
+  // Only the camera eases between treads. Collision checks need the actual support height.
+  state.viewFeet += (state.feet - state.viewFeet) * (1 - Math.exp(-12 * dt));
+  if (Math.abs(state.feet - state.viewFeet) < 2) state.viewFeet = state.feet;
   state.level = state.feet > 1600 ? "level2" : "level1";
 
   const moving = Math.hypot(state.vx, state.vy) > 0.12;
@@ -126,6 +136,7 @@ function blocked(
   y: number,
   feet: number,
   radius: number,
+  onStair: boolean,
   ctx: {
     colliders: Collider[];
     furniture: FurnitureItem[];
@@ -134,7 +145,6 @@ function blocked(
     layout: LayoutFile;
   },
 ): boolean {
-  const onStair = stairHeight(ctx.steps, x, y, feet) != null;
   for (const c of ctx.colliders) {
     if (feet + 280 > c.z1 || feet + 1500 < c.z0) continue;
     if (onStair && !c.exterior && overlapsStair(c, ctx.steps)) continue;
@@ -178,20 +188,16 @@ function furnitureBox(item: FurnitureItem): { x0: number; y0: number; x1: number
   return { x0: cx - w / 2, y0: cy - d / 2, x1: cx + w / 2, y1: cy + d / 2 };
 }
 
-function groundAt(
+function floorAt(
   x: number,
   y: number,
   feet: number,
-  ctx: { geometry: GeometryFile; layout: LayoutFile; steps: StairStep[] },
+  ctx: { geometry: GeometryFile; layout: LayoutFile },
 ): number {
-  const step = stairHeight(ctx.steps, x, y, feet);
-  if (step != null) return step;
-  const l2 = ctx.geometry.levels.find((level) => level.id === "level2");
-  if (l2 && feet > 1400) {
-    const onL2 = l2.rooms.some((room) => room.code !== "stair-l2" && pointInPolygon(x, y, room.polygon));
-    if (onL2) return ctx.layout.levelStackMm;
-  }
-  return 0;
+  if (feet <= 1400) return 0;
+  // The slab also supports door thresholds, which lie between room polygons.
+  const opening = ctx.geometry.stair.footprint?.openingLevel2;
+  return opening && pointInPolygon(x, y, opening) ? 0 : ctx.layout.levelStackMm;
 }
 
 export function roomAt(
