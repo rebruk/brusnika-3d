@@ -93,6 +93,13 @@ function openingGaps(
   level: LevelDef,
 ): Array<{ a: number; b: number }> {
   const gaps: Array<{ a: number; b: number }> = [];
+  const stairFoot = level.rooms.find((room) => room.code === "stair-l1");
+  if (stairFoot && edge.alongX) {
+    const opening = boundsOf(stairFoot.polygon);
+    if (edge.y1 === opening.y0 && edge.x1 > opening.x0 && edge.x0 < opening.x1) {
+      gaps.push({ a: opening.x0, b: opening.x1 });
+    }
+  }
   const stair = level.rooms.find((room) => room.code === "stair-l2");
   if (stair && !edge.alongX) {
     const opening = boundsOf(stair.polygon);

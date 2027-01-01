@@ -77,14 +77,6 @@ export function buildDoorLeaf(
   panel.userData.meta = meta;
   leaf.add(panel);
 
-  const inset = new THREE.Mesh(
-    new THREE.BoxGeometry(alongX ? leafW * 0.72 : 0.006, leafH * 0.78, alongX ? 0.006 : leafW * 0.72),
-    mats.door,
-  );
-  inset.position.z = alongX ? (intoPositive ? -0.018 : 0.018) : 0;
-  inset.position.x = alongX ? 0 : intoPositive ? 0.018 : -0.018;
-  leaf.add(inset);
-
   addHandle(leaf, alongX, dir, leafW, intoPositive, mats, meta);
   pivot.add(leaf);
   parent.add(pivot);
